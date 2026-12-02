@@ -375,6 +375,31 @@ test.describe('Two tabs of the same note (issue #1)', () => {
     await b.reload();
     await expect(input(b)).toHaveValue('saved unsaved');
   });
+
+  test('says why a take-over failed and offers to retry', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('saved');
+    await waitSaved(a);
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(input(b)).toHaveValue('saved');
+    // The writer cannot save, so it refuses to hand over.
+    await a.evaluate(() => {
+      IDBObjectStore.prototype.put = function () {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await a.bringToFront();
+    await input(a).focus();
+    await a.keyboard.type('!');
+    await expect(a.locator('.save-label')).toHaveText('저장 안 됨', { timeout: 5000 });
+    await b.bringToFront();
+    await takeOver(b).click();
+    await expect(b.getByText('넘겨받지 못했어요')).toBeVisible();
+    await expect(b.getByRole('button', { name: '다시 시도' })).toBeEnabled();
+    await expect(input(b)).toHaveAttribute('readonly', '');
+  });
 });
 
 test.describe('Failure handling (issue #2)', () => {
