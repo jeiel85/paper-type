@@ -24,7 +24,13 @@ import {
   savePrefs,
   type WriterPrefs,
 } from '../../core/storage/db';
-import { clearSnapshot, pickRecoveredText, readSnapshot, writeSnapshot } from '../../core/storage/recovery';
+import {
+  clearSnapshot,
+  pickRecoveredText,
+  readSnapshot,
+  writeSnapshot,
+  type RecoverySnapshot,
+} from '../../core/storage/recovery';
 import { tabCoordinator, type Role } from '../../core/storage/tabs';
 import { InkLayer } from './InkLayer';
 import { editKindFor, motionFor, soundFor, type Motion } from './inputKinds';
@@ -65,12 +71,21 @@ async function boot(): Promise<Boot> {
     // Keep the snapshot's identity so later snapshots and saves stay on the same note.
     note = { ...note, id: snapshot.noteId, writerSettings: { ...note.writerSettings, inkSeed: snapshot.noteId } };
   }
+  const { text, recovered, base } = recoverForWriter(stored, snapshot);
+  return { note: { ...note, text }, text, recovered, prefs, storageOk, role, base };
+}
+
+/**
+ * What a tab that becomes the writer should open: the stored copy, or the unsaved
+ * text a previous writer left in the recovery snapshot. Recovered text keeps the
+ * version it was written against, so if another tab saved since, the next save
+ * raises the conflict again instead of silently overwriting it (ADR-009).
+ */
+function recoverForWriter(stored: Note | undefined, snapshot: RecoverySnapshot | null) {
   const { text, recovered } = pickRecoveredText(stored, snapshot);
-  // Recovered text keeps the version it was written against, so if another tab saved since,
-  // the next save raises the conflict again instead of silently overwriting it (ADR-009).
   const storedBase = stored?.updatedAt ?? null;
   const base = recovered && snapshot && snapshot.base !== undefined ? snapshot.base : storedBase;
-  return { note: { ...note, text }, text, recovered, prefs, storageOk, role, base };
+  return { text, recovered, base };
 }
 
 export function Writer() {
@@ -534,10 +549,10 @@ function WriterSurface({
   // ---- one writing tab at a time (issue #1, ADR-009) -----------------------------------
   /** Shows a stored copy of the note as the document, with nothing left to save. */
   const loadDocument = useCallback(
-    (note: Note) => {
+    (note: Note, base: string | null = note.updatedAt) => {
       const ta = taRef.current;
       noteRef.current = note;
-      baseRef.current = note.updatedAt;
+      baseRef.current = base;
       docTextRef.current = note.text;
       const end = note.text.length;
       selRef.current = { start: end, end };
@@ -609,11 +624,24 @@ function WriterSurface({
         setNotice({ text: '다른 탭의 글이 아직 저장되지 않아 넘겨받지 못했어요. 잠시 뒤 다시 시도해 주세요.' });
         return;
       }
+      // Open like a writer that boots: a previous writer that closed with unsaved text
+      // (its last save failed) left it in the recovery snapshot.
       const latest = await loadLatestNote().catch(() => undefined);
-      if (latest) loadDocument(latest);
+      const snapshot = readSnapshot();
+      const { text, recovered, base } = recoverForWriter(latest, snapshot);
+      if (latest) loadDocument({ ...latest, text }, base);
+      else if (recovered && snapshot) {
+        // The previous writer never saved this note: adopt the snapshot's identity, as boot() does.
+        const fresh = noteRef.current;
+        loadDocument(
+          { ...fresh, id: snapshot.noteId, text, writerSettings: { ...fresh.writerSettings, inkSeed: snapshot.noteId } },
+          base,
+        );
+      }
       readOnlyRef.current = false;
       setRole('writer');
-      setNotice(null);
+      setNotice(recovered ? { text: '저장되지 않았던 글을 복구했어요.' } : null);
+      if (recovered) autosave.markDirty();
       taRef.current?.focus({ preventScroll: true });
     } finally {
       setTakingOver(false);

@@ -346,6 +346,35 @@ test.describe('Two tabs of the same note (issue #1)', () => {
     await page.reload();
     await expect(input(page)).toHaveValue('theirs');
   });
+
+  test('taking over after the writer closed with a failed save recovers its unsaved text', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('saved');
+    await waitSaved(a);
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(input(b)).toHaveValue('saved');
+
+    await a.bringToFront();
+    await a.evaluate(() => {
+      IDBObjectStore.prototype.put = function () {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await input(a).focus();
+    await a.keyboard.type(' unsaved');
+    await expect(a.locator('.save-label')).toHaveText('저장 안 됨', { timeout: 5000 });
+    await a.close();
+
+    await b.bringToFront();
+    await takeOver(b).click();
+    await expect(input(b)).toHaveValue('saved unsaved');
+    await expect(b.getByText('저장되지 않았던 글을 복구했어요.')).toBeVisible();
+    await waitSaved(b);
+    await b.reload();
+    await expect(input(b)).toHaveValue('saved unsaved');
+  });
 });
 
 test.describe('Failure handling (issue #2)', () => {
