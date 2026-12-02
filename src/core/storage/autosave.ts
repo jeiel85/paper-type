@@ -21,6 +21,8 @@ export class Autosave {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
+  /** After dispose() (the writer unmounted or crashed) a save that was running must not schedule another. */
+  private disposed = false;
   private readonly debounceMs: number;
   private readonly maxWaitMs: number;
 
@@ -38,6 +40,7 @@ export class Autosave {
   }
 
   markDirty() {
+    if (this.disposed) return;
     this.version++;
     if (this.state !== 'saving' && this.state !== 'error') this.setState('dirty');
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -70,7 +73,7 @@ export class Autosave {
       if (this.hasUnsavedChanges) {
         this.setState('dirty');
         // markDirty() already armed timers while the save was running.
-        this.debounceTimer ??= setTimeout(() => void this.flush(), this.debounceMs);
+        if (!this.disposed) this.debounceTimer ??= setTimeout(() => void this.flush(), this.debounceMs);
       } else {
         this.setState('clean');
       }
@@ -88,7 +91,13 @@ export class Autosave {
   }
 
   dispose() {
+    this.disposed = true;
     this.clearTimers();
+  }
+
+  /** Undo dispose(): React StrictMode runs effect cleanups and then mounts the same instance again. */
+  resume() {
+    this.disposed = false;
   }
 
   private clearTimers() {

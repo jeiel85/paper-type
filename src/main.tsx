@@ -4,10 +4,13 @@ import '@fontsource/courier-prime/400.css';
 import '@fontsource/nanum-myeongjo/400.css';
 import './styles.css';
 import { Writer } from './features/writer/Writer';
+import { WriterErrorBoundary } from './features/writer/WriterErrorBoundary';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Writer />
+    <WriterErrorBoundary>
+      <Writer />
+    </WriterErrorBoundary>
   </StrictMode>,
 );
 

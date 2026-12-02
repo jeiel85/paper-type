@@ -131,3 +131,37 @@ describe('recovery snapshot', () => {
     expect(pickRecoveredText(undefined, { noteId: 'n1', text: 'only here', savedAt: 'x' })).toEqual({ text: 'only here', recovered: true });
   });
 });
+
+describe('Autosave after dispose (crash or unmount)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does not schedule a follow-up save when edits arrived during a save that finishes after dispose', async () => {
+    let release!: () => void;
+    const save = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+    const autosave = new Autosave({ save, onStateChange: () => {} });
+    autosave.markDirty();
+    await vi.advanceTimersByTimeAsync(600); // first save starts and hangs
+    expect(save).toHaveBeenCalledTimes(1);
+    autosave.markDirty(); // committed edit while saving
+    autosave.dispose(); // the writer crashed
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('works again after resume() (StrictMode re-mount)', async () => {
+    const save = vi.fn(async () => {});
+    const autosave = new Autosave({ save, onStateChange: () => {} });
+    autosave.dispose();
+    autosave.resume();
+    autosave.markDirty();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+

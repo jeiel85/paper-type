@@ -402,3 +402,96 @@ test.describe('Two tabs of the same note (issue #1)', () => {
   });
 });
 
+test.describe('Failure handling (issue #2)', () => {
+  test('a rendering crash shows the text instead of a blank page and keeps it for the next visit', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('before the crash ');
+    await waitSaved(page);
+    // Make the ink renderer throw once the text contains a marker.
+    await page.evaluate(() => {
+      const split = String.prototype.split;
+      String.prototype.split = function (this: string, ...args: Parameters<typeof split>) {
+        if ((args[0] as unknown) === '\n' && String(this).includes('CRASH')) throw new Error('boom');
+        return split.apply(this, args);
+      } as typeof split;
+    });
+    await page.keyboard.type('CRASH');
+    await expect(page.getByRole('alert')).toContainText('화면을 그리다 문제가 생겼어요');
+    await expect(page.getByRole('textbox', { name: '쓰던 글' })).toHaveValue(/before the crash C/);
+    await expect(page.getByRole('alert')).toContainText('다시 열면 이어서 쓸 수 있어요');
+    await page.getByRole('button', { name: '다시 열기' }).click();
+    await expect(input(page)).toHaveValue(/^before the crash C/);
+  });
+
+  test('warns when neither IndexedDB nor the recovery snapshot can be written', async ({ page }) => {
+    await ready(page);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      (window as unknown as { restore: () => void }).restore = () => {
+        IDBObjectStore.prototype.put = put;
+        Storage.prototype.setItem = setItem;
+      };
+      IDBObjectStore.prototype.put = function () {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function () {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await page.keyboard.type('only in memory');
+    await expect(page.getByText('저장도 비상 저장도 안 되고 있어요.')).toBeVisible({ timeout: 5000 });
+    await page.evaluate(() => (window as unknown as { restore: () => void }).restore());
+    await page.getByRole('button', { name: '다시 시도' }).click();
+    await waitSaved(page);
+    await expect(page.getByText('저장도 비상 저장도 안 되고 있어요.')).toBeHidden();
+  });
+
+  test('says so when settings cannot be stored', async ({ page }) => {
+    await ready(page);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+        if (this.name === 'settings') throw new DOMException('full', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    });
+    await page.getByRole('button', { name: '소리 끄기' }).click();
+    await expect(page.getByText('설정을 저장하지 못했어요.')).toBeVisible();
+    await expect(page.getByRole('button', { name: '소리 켜기' })).toBeVisible();
+  });
+
+  test('a save still running when the writer crashes does not wipe the crash snapshot', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('abc');
+    await waitSaved(page);
+    await page.evaluate(() => {
+      const split = String.prototype.split;
+      String.prototype.split = function (this: string, ...args: Parameters<typeof split>) {
+        if ((args[0] as unknown) === '\n' && String(this).includes('CRASH')) throw new Error('boom');
+        return split.apply(this, args);
+      } as typeof split;
+      // Hold the notes store for 2s so the app's next save stays in flight.
+      const open = indexedDB.open('papertype');
+      open.onsuccess = () => {
+        const tx = open.result.transaction('notes', 'readwrite');
+        const store = tx.objectStore('notes');
+        const until = Date.now() + 2000;
+        const spin = () => {
+          if (Date.now() < until) store.count().onsuccess = spin;
+        };
+        spin();
+      };
+    });
+    await page.keyboard.type('d');
+    await expect(page.locator('.save-label')).toHaveText('저장 중…', { timeout: 2000 });
+    await page.keyboard.type('e'); // committed while that save is in flight: would schedule a follow-up save
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'CRASH', selectionStart: 5, selectionEnd: 5 });
+    await expect(page.getByRole('alert')).toContainText('다시 열면 이어서 쓸 수 있어요');
+    await page.waitForTimeout(2500); // the held save finishes after the crash
+    await page.reload();
+    await expect(input(page)).toHaveValue('abcdeCRASH');
+  });
+});
+
