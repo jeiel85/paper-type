@@ -4,7 +4,16 @@
  * IndexedDB save fails, so a reload can still bring the text back.
  * One slot only: it always holds the latest unsaved text of the open note.
  */
-export type RecoverySnapshot = { noteId: string; text: string; savedAt: string };
+export type RecoverySnapshot = {
+  noteId: string;
+  text: string;
+  savedAt: string;
+  /**
+   * `updatedAt` of the stored copy this text was based on (null: never saved). Kept so a
+   * recovered text still goes through the save conflict check (ADR-009). Older snapshots lack it.
+   */
+  base?: string | null;
+};
 
 const KEY = 'papertype:recovery:v1';
 
@@ -33,6 +42,7 @@ export function readSnapshot(storage = defaultStorage()): RecoverySnapshot | nul
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<RecoverySnapshot>;
     if (typeof value.noteId !== 'string' || typeof value.text !== 'string' || typeof value.savedAt !== 'string') return null;
+    if (value.base !== undefined && value.base !== null && typeof value.base !== 'string') return null;
     return value as RecoverySnapshot;
   } catch {
     return null;

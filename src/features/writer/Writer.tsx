@@ -65,7 +65,11 @@ async function boot(): Promise<Boot> {
     note = { ...note, id: snapshot.noteId, writerSettings: { ...note.writerSettings, inkSeed: snapshot.noteId } };
   }
   const { text, recovered } = pickRecoveredText(stored, snapshot);
-  return { note: { ...note, text }, text, recovered, prefs, storageOk, role, base: stored?.updatedAt ?? null };
+  // Recovered text keeps the version it was written against, so if another tab saved since,
+  // the next save raises the conflict again instead of silently overwriting it (ADR-009).
+  const storedBase = stored?.updatedAt ?? null;
+  const base = recovered && snapshot && snapshot.base !== undefined ? snapshot.base : storedBase;
+  return { note: { ...note, text }, text, recovered, prefs, storageOk, role, base };
 }
 
 export function Writer() {
@@ -211,6 +215,7 @@ function WriterSurface({
       noteId: noteRef.current.id,
       text: ta ? ta.value : docTextRef.current,
       savedAt: new Date().toISOString(),
+      base: baseRef.current,
     });
   }, []);
 
@@ -538,7 +543,8 @@ function WriterSurface({
       }
       history.clear();
       autosave.reset();
-      clearSnapshot();
+      // The snapshot holds the writing tab's unsaved text: a reading tab must leave it alone.
+      if (!readOnlyRef.current) clearSnapshot();
       motionRef.current = 'none';
       setComposition(null);
       setFresh(null);

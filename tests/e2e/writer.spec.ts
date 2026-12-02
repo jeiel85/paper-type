@@ -186,6 +186,30 @@ test.describe('Writer P0', () => {
   });
 });
 
+
+/** Saves a different text for the stored note behind the app's back, as another tab or an older app version would. */
+const saveBehindTheAppsBack = (page: Page, text: string) =>
+  page.evaluate(
+    (text) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('papertype');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction('notes', 'readwrite');
+          const store = tx.objectStore('notes');
+          const all = store.getAll();
+          all.onsuccess = () => {
+            const note = all.result[0] as { text: string; updatedAt: string };
+            // A real other save happens now, i.e. before this tab's next save attempt.
+            store.put({ ...note, text, updatedAt: new Date().toISOString() });
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    text,
+  );
+
 test.describe('Two tabs of the same note (issue #1)', () => {
   const save = (page: Page) => page.locator('.save-label');
   const takeOver = (page: Page) => page.getByRole('button', { name: '이 탭에서 쓰기' });
@@ -264,24 +288,7 @@ test.describe('Two tabs of the same note (issue #1)', () => {
     await page.keyboard.type('mine');
     await waitSaved(page);
     // Someone else saves the same note behind this tab's back.
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          const open = indexedDB.open('papertype');
-          open.onerror = () => reject(open.error);
-          open.onsuccess = () => {
-            const tx = open.result.transaction('notes', 'readwrite');
-            const store = tx.objectStore('notes');
-            const all = store.getAll();
-            all.onsuccess = () => {
-              const note = all.result[0] as { text: string; updatedAt: string };
-              store.put({ ...note, text: 'theirs', updatedAt: new Date(Date.now() + 1000).toISOString() });
-            };
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-          };
-        }),
-    );
+    await saveBehindTheAppsBack(page, 'theirs');
     await page.keyboard.type(' more');
     await expect(page.getByText('다른 탭에서 이 글이 바뀌어 저장을 멈췄어요.')).toBeVisible({ timeout: 5000 });
     await expect(save(page)).toHaveText('저장 안 됨');
@@ -297,28 +304,46 @@ test.describe('Two tabs of the same note (issue #1)', () => {
     await ready(page);
     await page.keyboard.type('mine');
     await waitSaved(page);
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          const open = indexedDB.open('papertype');
-          open.onsuccess = () => {
-            const tx = open.result.transaction('notes', 'readwrite');
-            const store = tx.objectStore('notes');
-            const all = store.getAll();
-            all.onsuccess = () => {
-              const note = all.result[0] as { text: string; updatedAt: string };
-              store.put({ ...note, text: 'theirs', updatedAt: new Date(Date.now() + 1000).toISOString() });
-            };
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-          };
-          open.onerror = () => reject(open.error);
-        }),
-    );
+    await saveBehindTheAppsBack(page, 'theirs');
     await page.keyboard.type(' more');
     await page.getByRole('button', { name: '이 탭 글 저장' }).click();
     await waitSaved(page);
     await page.reload();
     await expect(input(page)).toHaveValue('mine more');
+  });
+
+  test('a reading tab leaves the writing tab\'s recovery snapshot alone', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('saved');
+    await waitSaved(a);
+    // As if A's last save had failed: its unsaved text lives only in the snapshot.
+    await a.evaluate(() =>
+      localStorage.setItem(
+        'papertype:recovery:v1',
+        JSON.stringify({ noteId: 'x', text: 'unsaved in A', savedAt: new Date().toISOString(), base: null }),
+      ),
+    );
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(input(b)).toHaveValue('saved');
+    await b.waitForTimeout(500); // the reader's first refresh has loaded the stored copy
+    expect(await b.evaluate(() => localStorage.getItem('papertype:recovery:v1'))).toContain('unsaved in A');
+  });
+
+  test('reloading during a conflict keeps the conflict instead of overwriting', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('mine');
+    await waitSaved(page);
+    await saveBehindTheAppsBack(page, 'theirs');
+    await page.keyboard.type(' more');
+    await expect(page.getByText('다른 탭에서 이 글이 바뀌어 저장을 멈췄어요.')).toBeVisible({ timeout: 5000 });
+    await page.reload();
+    await expect(input(page)).toHaveValue('mine more'); // recovered from the snapshot
+    await expect(page.getByText('다른 탭에서 이 글이 바뀌어 저장을 멈췄어요.')).toBeVisible({ timeout: 5000 });
+    await page.getByRole('button', { name: '다른 탭 글 불러오기' }).click();
+    await expect(input(page)).toHaveValue('theirs');
+    await page.reload();
+    await expect(input(page)).toHaveValue('theirs');
   });
 });

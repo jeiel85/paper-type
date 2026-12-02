@@ -99,6 +99,15 @@ describe('recovery snapshot', () => {
     expect(writeSnapshot({ noteId: 'n', text: 't', savedAt: 'x' }, storage)).toBe(false);
   });
 
+  it('keeps the base version the text was written against', () => {
+    const storage = memory();
+    const snap = { noteId: 'n1', text: 't', savedAt: '2026-10-07T02:00:00.000Z', base: '2026-10-07T01:00:00.000Z' };
+    writeSnapshot(snap, storage);
+    expect(readSnapshot(storage)).toEqual(snap);
+    storage.setItem('papertype:recovery:v1', JSON.stringify({ ...snap, base: 5 }));
+    expect(readSnapshot(storage)).toBeNull();
+  });
+
   it('ignores a malformed slot', () => {
     const storage = memory();
     storage.setItem('papertype:recovery:v1', '{"noteId":1}');
