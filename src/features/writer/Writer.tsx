@@ -29,6 +29,7 @@ import { tabCoordinator, type Role } from '../../core/storage/tabs';
 import { InkLayer } from './InkLayer';
 import { editKindFor, motionFor, soundFor, type Motion } from './inputKinds';
 import { FAN_BARS, FAN_PIVOT_DEPTH, fanAngle, Machine, type MachineRefs } from './Machine';
+import { setDraftSource } from './draft';
 import { StatusBar, type Notice } from './StatusBar';
 
 type Boot = {
@@ -208,10 +209,12 @@ function WriterSurface({
 
   /** The stored copy that another tab (or an older copy of the app) saved over ours. */
   const [conflict, setConflict] = useState<Note | null>(null);
+  const [snapshotLost, setSnapshotLost] = useState(false);
 
+  /** False when even the localStorage snapshot could not be written (quota, blocked storage). */
   const snapshotNow = useCallback(() => {
     const ta = taRef.current;
-    writeSnapshot({
+    return writeSnapshot({
       noteId: noteRef.current.id,
       text: ta ? ta.value : docTextRef.current,
       savedAt: new Date().toISOString(),
@@ -236,7 +239,8 @@ function WriterSurface({
         onError: (error) => {
           if (error instanceof SaveConflictError) setConflict(error.current);
           else console.warn('PaperType: save failed', error);
-          snapshotNow();
+          // With both IndexedDB and the snapshot failing, the text lives only in this tab.
+          if (!snapshotNow()) setSnapshotLost(true);
         },
       }),
     [coordinator, snapshotNow],
@@ -616,6 +620,34 @@ function WriterSurface({
     }
   };
 
+  // Saved again after all: the snapshot warning no longer applies.
+  useEffect(() => {
+    if (saveState === 'clean') setSnapshotLost(false);
+  }, [saveState]);
+  const [copyLabel, setCopyLabel] = useState('글 복사');
+  const copyText = () => {
+    const text = taRef.current?.value ?? docTextRef.current;
+    const done = (label: string) => setCopyLabel(label);
+    if (!navigator.clipboard?.writeText) return done('복사가 막혀 있어요 — 직접 선택해 복사해 주세요');
+    navigator.clipboard.writeText(text).then(
+      () => done('복사했어요'),
+      () => done('복사가 막혀 있어요 — 직접 선택해 복사해 주세요'),
+    );
+  };
+
+  // What the crash screen shows if rendering ever fails (docs/03 §10).
+  useEffect(
+    () =>
+      setDraftSource(() => ({
+        noteId: noteRef.current.id,
+        text: taRef.current?.value ?? docTextRef.current,
+        base: baseRef.current,
+        writer: !readOnlyRef.current,
+        unsaved: autosave.hasUnsavedChanges || composingRef.current,
+      })),
+    [autosave],
+  );
+
   const keepMine = () => {
     if (!conflict) return;
     baseRef.current = conflict.updatedAt; // overwrite exactly the copy the user saw the warning for
@@ -713,12 +745,21 @@ function WriterSurface({
               { label: '다른 탭 글 불러오기', onClick: loadTheirs },
             ],
           }
-        : notice;
+        : snapshotLost && saveState === 'error'
+          ? {
+              text: '저장도 비상 저장도 안 되고 있어요. 이 탭을 닫으면 글이 사라질 수 있으니 복사해 두세요.',
+              sticky: true,
+              actions: [{ label: copyLabel, onClick: copyText }],
+            }
+          : notice;
 
   const updatePrefs = (patch: Partial<WriterPrefs>) => {
     const next = { ...prefs, ...patch };
     setPrefs(next);
-    savePrefs(next).catch((error) => console.warn('PaperType: could not store settings', error));
+    savePrefs(next).catch((error) => {
+      console.warn('PaperType: could not store settings', error);
+      setNotice({ text: '설정을 저장하지 못했어요. 이번에만 적용되고 다음에 열면 원래대로 돌아가요.' });
+    });
     taRef.current?.focus({ preventScroll: true });
   };
 

@@ -543,3 +543,43 @@ a.icon-button {
     transition: none !important;
   }
 }
+
+/* Crash screen (docs/03 §10): the text as plain text instead of a blank page. */
+.crash {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) max(16px, calc((100vw - 680px) / 2));
+  overflow: auto;
+  background: var(--surface-desk);
+  color: var(--ui-text);
+}
+
+.crash h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.crash p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.crash-text {
+  flex: 1;
+  min-height: 200px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: #f4ecdc;
+  color: #2b2520;
+  font: 16px/1.7 'Nanum Myeongjo', 'Courier Prime', serif;
+  resize: none;
+}
+
+.crash-actions {
+  display: flex;
+  gap: var(--space-2);
+}

@@ -122,7 +122,8 @@ IME 및 접근성을 위해 **모든 본문을 Canvas-only로 만들지 않는�
 
 ## 10. Error boundaries
 - route level ErrorBoundary
-- writer renderer failure 시 plain text fallback
+- writer renderer failure 시 plain text fallback — `WriterErrorBoundary`: 쓰던 글을 읽기 전용 textarea로 보여 주고(복사·다시 열기), 저장 안 된 글은 쓰는 탭이면 recovery snapshot에 남긴다
+- IndexedDB 저장과 recovery snapshot이 둘 다 실패하면 "글 복사" 배너를 고정으로 띄운다. 설정 저장 실패도 알린다
 - DB migration failure 시 read-only recovery 화면
 
 ## 11. 데이터 migration
