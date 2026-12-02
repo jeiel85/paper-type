@@ -460,5 +460,37 @@ test.describe('Failure handling (issue #2)', () => {
     await expect(page.getByText('설정을 저장하지 못했어요.')).toBeVisible();
     await expect(page.getByRole('button', { name: '소리 켜기' })).toBeVisible();
   });
+
+  test('a save still running when the writer crashes does not wipe the crash snapshot', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('abc');
+    await waitSaved(page);
+    await page.evaluate(() => {
+      const split = String.prototype.split;
+      String.prototype.split = function (this: string, ...args: Parameters<typeof split>) {
+        if ((args[0] as unknown) === '\n' && String(this).includes('CRASH')) throw new Error('boom');
+        return split.apply(this, args);
+      } as typeof split;
+      // Hold the notes store for 2s so the app's next save stays in flight.
+      const open = indexedDB.open('papertype');
+      open.onsuccess = () => {
+        const tx = open.result.transaction('notes', 'readwrite');
+        const store = tx.objectStore('notes');
+        const until = Date.now() + 2000;
+        const spin = () => {
+          if (Date.now() < until) store.count().onsuccess = spin;
+        };
+        spin();
+      };
+    });
+    await page.keyboard.type('d');
+    await expect(page.locator('.save-label')).toHaveText('저장 중…', { timeout: 2000 });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'CRASH', selectionStart: 5, selectionEnd: 5 });
+    await expect(page.getByRole('alert')).toContainText('다시 열면 이어서 쓸 수 있어요');
+    await page.waitForTimeout(2500); // the held save finishes after the crash
+    await page.reload();
+    await expect(input(page)).toHaveValue('abcdCRASH');
+  });
 });
 

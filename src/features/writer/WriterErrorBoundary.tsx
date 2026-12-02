@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { writeSnapshot } from '../../core/storage/recovery';
-import { currentDraft, type Draft } from './draft';
+import { currentDraft, markCrashed, type Draft } from './draft';
 
 type State = { failed: boolean; draft: Draft | null; kept: boolean; copied: 'idle' | 'done' | 'failed' };
 
@@ -19,6 +19,7 @@ export class WriterErrorBoundary extends Component<{ children: ReactNode }, Stat
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error('PaperType: the writer crashed', error, info.componentStack);
+    markCrashed();
     const draft = this.state.draft;
     const kept =
       !!draft &&

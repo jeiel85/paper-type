@@ -14,6 +14,20 @@ export type Draft = {
 };
 
 let source: (() => Draft) | null = null;
+let crashed = false;
+
+/**
+ * After a crash the recovery snapshot holds the newest text (it may include an
+ * uncommitted composition). A save that was already running when the writer
+ * crashed must neither clear nor overwrite it when it finishes.
+ */
+export function markCrashed() {
+  crashed = true;
+}
+
+export function hasCrashed() {
+  return crashed;
+}
 
 export function setDraftSource(read: () => Draft) {
   source = read;

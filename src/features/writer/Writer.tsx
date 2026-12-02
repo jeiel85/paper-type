@@ -35,7 +35,7 @@ import { tabCoordinator, type Role } from '../../core/storage/tabs';
 import { InkLayer } from './InkLayer';
 import { editKindFor, motionFor, soundFor, type Motion } from './inputKinds';
 import { FAN_BARS, FAN_PIVOT_DEPTH, fanAngle, Machine, type MachineRefs } from './Machine';
-import { setDraftSource } from './draft';
+import { hasCrashed, setDraftSource } from './draft';
 import { StatusBar, type Notice } from './StatusBar';
 
 type Boot = {
@@ -228,6 +228,7 @@ function WriterSurface({
 
   /** False when even the localStorage snapshot could not be written (quota, blocked storage). */
   const snapshotNow = useCallback(() => {
+    if (hasCrashed()) return true; // the crash screen already kept the newest text
     const ta = taRef.current;
     return writeSnapshot({
       noteId: noteRef.current.id,
@@ -249,7 +250,8 @@ function WriterSurface({
         },
         onStateChange: (s) => {
           setSaveState(s);
-          if (s === 'clean') clearSnapshot();
+          // A save that finishes after a crash saved older text: keep the crash snapshot.
+          if (s === 'clean' && !hasCrashed()) clearSnapshot();
         },
         onError: (error) => {
           if (error instanceof SaveConflictError) setConflict(error.current);
