@@ -185,3 +185,140 @@ test.describe('Writer P0', () => {
     await expect(page.locator('.ink')).toHaveAttribute('aria-hidden', 'true');
   });
 });
+
+test.describe('Two tabs of the same note (issue #1)', () => {
+  const save = (page: Page) => page.locator('.save-label');
+  const takeOver = (page: Page) => page.getByRole('button', { name: '이 탭에서 쓰기' });
+
+  test('the second tab is read-only and follows the writing tab', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('aaa');
+    await waitSaved(a);
+
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(save(b)).toHaveText('읽기 전용');
+    await expect(input(b)).toHaveValue('aaa');
+    await expect(input(b)).toHaveAttribute('readonly', '');
+    await input(b).focus();
+    await b.keyboard.type('ccc');
+    await expect(input(b)).toHaveValue('aaa');
+
+    await a.bringToFront();
+    await input(a).focus();
+    await a.keyboard.type('bbb');
+    await waitSaved(a);
+    await expect(input(b)).toHaveValue('aaabbb');
+  });
+
+  test('taking over saves the other tab first and loses nothing', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('aaa');
+    await waitSaved(a);
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(input(b)).toHaveValue('aaa');
+
+    // Typed in A and not saved yet (inside the 500ms debounce) when B asks to take over.
+    await a.bringToFront();
+    await input(a).focus();
+    await a.keyboard.type('bbb');
+    await b.bringToFront();
+    await takeOver(b).click();
+    await expect(save(b)).not.toHaveText('읽기 전용');
+    await expect(input(b)).toHaveValue('aaabbb');
+    await expect(save(a)).toHaveText('읽기 전용');
+
+    await input(b).focus();
+    await b.keyboard.type('ccc');
+    await waitSaved(b);
+    await expect(input(a)).toHaveValue('aaabbbccc');
+
+    const c = await context.newPage();
+    await c.goto('/');
+    await expect(input(c)).toHaveValue('aaabbbccc');
+  });
+
+  test('the next tab can write once the writing tab is closed', async ({ context }) => {
+    const a = await context.newPage();
+    await ready(a);
+    await a.keyboard.type('first');
+    await waitSaved(a);
+    const b = await context.newPage();
+    await b.goto('/');
+    await expect(save(b)).toHaveText('읽기 전용');
+    await a.close();
+    await takeOver(b).click();
+    await expect(input(b)).not.toHaveAttribute('readonly', '');
+    await input(b).focus();
+    await b.keyboard.type(' second');
+    await waitSaved(b);
+    await b.reload();
+    await expect(input(b)).toHaveValue('first second');
+  });
+
+  test('does not overwrite a copy saved elsewhere (e.g. an older app version)', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('mine');
+    await waitSaved(page);
+    // Someone else saves the same note behind this tab's back.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('papertype');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('notes', 'readwrite');
+            const store = tx.objectStore('notes');
+            const all = store.getAll();
+            all.onsuccess = () => {
+              const note = all.result[0] as { text: string; updatedAt: string };
+              store.put({ ...note, text: 'theirs', updatedAt: new Date(Date.now() + 1000).toISOString() });
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+    );
+    await page.keyboard.type(' more');
+    await expect(page.getByText('다른 탭에서 이 글이 바뀌어 저장을 멈췄어요.')).toBeVisible({ timeout: 5000 });
+    await expect(save(page)).toHaveText('저장 안 됨');
+
+    await page.getByRole('button', { name: '다른 탭 글 불러오기' }).click();
+    await expect(input(page)).toHaveValue('theirs');
+    await expect(save(page)).toHaveText('저장됨');
+    await page.reload();
+    await expect(input(page)).toHaveValue('theirs');
+  });
+
+  test('can keep this tab\'s text after a conflict', async ({ page }) => {
+    await ready(page);
+    await page.keyboard.type('mine');
+    await waitSaved(page);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('papertype');
+          open.onsuccess = () => {
+            const tx = open.result.transaction('notes', 'readwrite');
+            const store = tx.objectStore('notes');
+            const all = store.getAll();
+            all.onsuccess = () => {
+              const note = all.result[0] as { text: string; updatedAt: string };
+              store.put({ ...note, text: 'theirs', updatedAt: new Date(Date.now() + 1000).toISOString() });
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }),
+    );
+    await page.keyboard.type(' more');
+    await page.getByRole('button', { name: '이 탭 글 저장' }).click();
+    await waitSaved(page);
+    await page.reload();
+    await expect(input(page)).toHaveValue('mine more');
+  });
+});

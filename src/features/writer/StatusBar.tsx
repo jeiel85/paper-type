@@ -1,10 +1,16 @@
 import { useEffect } from 'react';
 import type { SaveState } from '../../core/storage/autosave';
 
+export type NoticeAction = { label: string; onClick: () => void; disabled?: boolean };
+/** A sticky notice stays until its situation ends; others fade after 8s. */
+export type Notice = { text: string; actions?: NoticeAction[]; sticky?: boolean };
+
 type Props = {
   saveState: SaveState;
-  onRetry: () => void;
-  notice: string | null;
+  readOnly: boolean;
+  /** Omitted when retrying would not help (a save conflict waits for the user's choice). */
+  onRetry?: () => void;
+  notice: Notice | null;
   onDismissNotice: () => void;
   sound: boolean;
   onToggleSound: () => void;
@@ -26,7 +32,7 @@ export function StatusBar(props: Props) {
   const { saveState, notice, onDismissNotice } = props;
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.sticky) return;
     const t = setTimeout(onDismissNotice, 8000);
     return () => clearTimeout(t);
   }, [notice, onDismissNotice]);
@@ -39,10 +45,10 @@ export function StatusBar(props: Props) {
       <div className="topbar-right">
         {/* Up here rather than at the bottom: with a virtual keyboard open the bottom edge is the strike point. */}
         <span className="char-count">{props.charCount.toLocaleString('ko-KR')}자</span>
-        <div className={`save save-${saveState}`} role="status" aria-live="polite">
+        <div className={`save save-${props.readOnly ? 'readonly' : saveState}`} role="status" aria-live="polite">
           <span className="save-dot" aria-hidden="true" />
-          <span className="save-label">{LABEL[saveState]}</span>
-          {saveState === 'error' && (
+          <span className="save-label">{props.readOnly ? '읽기 전용' : LABEL[saveState]}</span>
+          {saveState === 'error' && !props.readOnly && props.onRetry && (
             <button type="button" className="text-button" onClick={props.onRetry}>
               다시 시도
             </button>
@@ -82,10 +88,17 @@ export function StatusBar(props: Props) {
       </div>
       {notice && (
         <div className="notice" role="status">
-          <span>{notice}</span>
-          <button type="button" className="text-button" onClick={onDismissNotice} aria-label="알림 닫기">
-            닫기
-          </button>
+          <span>{notice.text}</span>
+          {notice.actions?.map((action) => (
+            <button key={action.label} type="button" className="text-button" onClick={action.onClick} disabled={action.disabled}>
+              {action.label}
+            </button>
+          ))}
+          {!notice.sticky && (
+            <button type="button" className="text-button" onClick={onDismissNotice} aria-label="알림 닫기">
+              닫기
+            </button>
+          )}
         </div>
       )}
     </header>

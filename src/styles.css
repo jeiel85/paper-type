@@ -429,6 +429,16 @@ body {
   font-weight: 600;
 }
 
+.save-readonly .save-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.text-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .icon-button,
 .text-button {
   display: inline-flex;

@@ -15,17 +15,39 @@ import { EditHistory, type EditKind, type Selection } from '../../core/document/
 import { createNote, inkSeedOf, type Note } from '../../core/document/note';
 import { debugEnabled, logInputEvent, PerfMonitor, type PerfStats } from '../../core/perf/debug';
 import { Autosave, type SaveState } from '../../core/storage/autosave';
-import { DEFAULT_PREFS, loadLatestNote, loadPrefs, saveNote, savePrefs, type WriterPrefs } from '../../core/storage/db';
+import {
+  DEFAULT_PREFS,
+  loadLatestNote,
+  loadPrefs,
+  SaveConflictError,
+  saveNote,
+  savePrefs,
+  type WriterPrefs,
+} from '../../core/storage/db';
 import { clearSnapshot, pickRecoveredText, readSnapshot, writeSnapshot } from '../../core/storage/recovery';
+import { tabCoordinator, type Role } from '../../core/storage/tabs';
 import { InkLayer } from './InkLayer';
 import { editKindFor, motionFor, soundFor, type Motion } from './inputKinds';
 import { FAN_BARS, FAN_PIVOT_DEPTH, fanAngle, Machine, type MachineRefs } from './Machine';
-import { StatusBar } from './StatusBar';
+import { StatusBar, type Notice } from './StatusBar';
 
-type Boot = { note: Note; text: string; recovered: boolean; prefs: WriterPrefs; storageOk: boolean };
+type Boot = {
+  note: Note;
+  text: string;
+  recovered: boolean;
+  prefs: WriterPrefs;
+  storageOk: boolean;
+  role: Role;
+  /** `updatedAt` of the stored copy this tab started from, or null when the note was never saved. */
+  base: string | null;
+};
+
+const READER_TEXT = '다른 탭에서 이 글을 쓰고 있어요. 이 탭에서는 읽기만 할 수 있어요.';
 
 async function boot(): Promise<Boot> {
-  const snapshot = readSnapshot();
+  const role = await tabCoordinator().claim();
+  // A reading tab shows what is stored; the recovery snapshot belongs to the writing tab.
+  const snapshot = role === 'writer' ? readSnapshot() : null;
   let stored: Note | undefined;
   let prefs = DEFAULT_PREFS;
   let storageOk = true;
@@ -43,7 +65,7 @@ async function boot(): Promise<Boot> {
     note = { ...note, id: snapshot.noteId, writerSettings: { ...note.writerSettings, inkSeed: snapshot.noteId } };
   }
   const { text, recovered } = pickRecoveredText(stored, snapshot);
-  return { note: { ...note, text }, text, recovered, prefs, storageOk };
+  return { note: { ...note, text }, text, recovered, prefs, storageOk, role, base: stored?.updatedAt ?? null };
 }
 
 export function Writer() {
@@ -113,7 +135,15 @@ function strike(parts: MachineRefs, codePoint: number, pivot: Point, target: Poi
 }
 const BELL_AT = 0.88;
 
-function WriterSurface({ note: initialNote, text: initialText, recovered, prefs: initialPrefs, storageOk }: Boot) {
+function WriterSurface({
+  note: initialNote,
+  text: initialText,
+  recovered,
+  prefs: initialPrefs,
+  storageOk,
+  role: initialRole,
+  base: initialBase,
+}: Boot) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const typeAreaRef = useRef<HTMLDivElement>(null);
@@ -128,7 +158,12 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
   const machineRef = useRef(machine);
 
   const noteRef = useRef(initialNote);
+  const baseRef = useRef(initialBase);
   const docTextRef = useRef(initialText);
+  const [role, setRole] = useState(initialRole);
+  /** True while reading, and while handing over (before `role` flips). Edits check this, not `role`. */
+  const readOnlyRef = useRef(initialRole === 'reader');
+  const coordinator = tabCoordinator();
   const selRef = useRef<Selection>({ start: initialText.length, end: initialText.length });
   const composingRef = useRef(false);
   const pendingKindRef = useRef<EditKind | null>(null);
@@ -154,15 +189,21 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
   const [systemReducedMotion, setSystemReducedMotion] = useState(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
   );
-  const [notice, setNotice] = useState<string | null>(
-    recovered ? '저장되지 않았던 글을 복구했어요.' : storageOk ? null : '브라우저 저장소를 열 수 없어 임시 저장만 돼요. 중요한 글은 따로 복사해 두세요.',
-  );
+  const [notice, setNotice] = useState<Notice | null>(() => {
+    if (initialRole === 'reader') return null; // the reader banner below takes this slot
+    if (recovered) return { text: '저장되지 않았던 글을 복구했어요.' };
+    if (!storageOk) return { text: '브라우저 저장소를 열 수 없어 임시 저장만 돼요. 중요한 글은 따로 복사해 두세요.' };
+    return null;
+  });
   const [perf, setPerf] = useState<PerfStats | null>(null);
 
   const reduceMotion = prefs.reduceMotion || systemReducedMotion;
   const reduceMotionRef = useRef(reduceMotion);
   reduceMotionRef.current = reduceMotion;
   sound.enabled = prefs.sound;
+
+  /** The stored copy that another tab (or an older copy of the app) saved over ours. */
+  const [conflict, setConflict] = useState<Note | null>(null);
 
   const snapshotNow = useCallback(() => {
     const ta = taRef.current;
@@ -178,19 +219,22 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
       new Autosave({
         save: async () => {
           const updated: Note = { ...noteRef.current, text: docTextRef.current, updatedAt: new Date().toISOString() };
-          await saveNote(updated);
+          await saveNote(updated, baseRef.current);
           noteRef.current = updated;
+          baseRef.current = updated.updatedAt;
+          coordinator.announceSaved(updated.id, updated.updatedAt);
         },
         onStateChange: (s) => {
           setSaveState(s);
           if (s === 'clean') clearSnapshot();
         },
         onError: (error) => {
-          console.warn('PaperType: save failed', error);
+          if (error instanceof SaveConflictError) setConflict(error.current);
+          else console.warn('PaperType: save failed', error);
           snapshotNow();
         },
       }),
-    [snapshotNow],
+    [coordinator, snapshotNow],
   );
 
   const perfMonitor = useMemo(() => (debugEnabled ? new PerfMonitor(setPerf) : null), []);
@@ -295,7 +339,7 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
   const commitFromTextarea = useCallback(
     (kind: EditKind) => {
       const ta = taRef.current;
-      if (!ta) return;
+      if (!ta || readOnlyRef.current) return;
       const next = ta.value;
       const after = { start: ta.selectionStart, end: ta.selectionEnd };
       const change = diffText(docTextRef.current, next);
@@ -319,7 +363,7 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
   const applyProgrammatic = useCallback(
     (text: string, selection: Selection) => {
       const ta = taRef.current;
-      if (!ta) return;
+      if (!ta || readOnlyRef.current) return;
       ta.value = text;
       ta.setSelectionRange(selection.start, selection.end);
       docTextRef.current = text;
@@ -478,6 +522,106 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
     };
   }, [autosave, commitFromTextarea, recovered, snapshotNow]);
 
+  // ---- one writing tab at a time (issue #1, ADR-009) -----------------------------------
+  /** Shows a stored copy of the note as the document, with nothing left to save. */
+  const loadDocument = useCallback(
+    (note: Note) => {
+      const ta = taRef.current;
+      noteRef.current = note;
+      baseRef.current = note.updatedAt;
+      docTextRef.current = note.text;
+      const end = note.text.length;
+      selRef.current = { start: end, end };
+      if (ta) {
+        ta.value = note.text;
+        if (document.activeElement === ta) ta.setSelectionRange(end, end);
+      }
+      history.clear();
+      autosave.reset();
+      clearSnapshot();
+      motionRef.current = 'none';
+      setComposition(null);
+      setFresh(null);
+      setViewText(note.text);
+      setCaret(end);
+    },
+    [autosave, history],
+  );
+
+  // Reading tab: follow the writer's saves.
+  useEffect(() => {
+    if (role !== 'reader') return;
+    let latest = 0;
+    const refresh = () => {
+      const ticket = ++latest;
+      loadLatestNote()
+        .then((note) => {
+          if (note && ticket === latest && readOnlyRef.current) loadDocument(note);
+        })
+        .catch((error) => console.warn('PaperType: could not read the latest note', error));
+    };
+    refresh(); // the writer may have saved between our boot and now
+    return coordinator.subscribe((m) => {
+      if (m.type === 'saved') refresh();
+    });
+  }, [coordinator, loadDocument, role]);
+
+  // Writing tab: when another tab asks, save everything first and only then step down.
+  useEffect(() => {
+    if (role !== 'writer') return;
+    coordinator.setHandOff(async () => {
+      if (composingRef.current) {
+        composingRef.current = false;
+        commitFromTextarea('insert');
+      }
+      // No edits between the last save and the hand-over.
+      readOnlyRef.current = true;
+      const ta = taRef.current;
+      if (ta) ta.readOnly = true;
+      await autosave.flush();
+      if (autosave.hasUnsavedChanges) {
+        readOnlyRef.current = false;
+        if (ta) ta.readOnly = false;
+        return false;
+      }
+      setRole('reader');
+      return true;
+    });
+    return () => coordinator.setHandOff(null);
+  }, [autosave, commitFromTextarea, coordinator, role]);
+
+  const [takingOver, setTakingOver] = useState(false);
+  const takeOver = async () => {
+    setTakingOver(true);
+    try {
+      const ok = await coordinator.takeOver();
+      if (!ok) {
+        setNotice({ text: '다른 탭의 글이 아직 저장되지 않아 넘겨받지 못했어요. 잠시 뒤 다시 시도해 주세요.' });
+        return;
+      }
+      const latest = await loadLatestNote().catch(() => undefined);
+      if (latest) loadDocument(latest);
+      readOnlyRef.current = false;
+      setRole('writer');
+      setNotice(null);
+      taRef.current?.focus({ preventScroll: true });
+    } finally {
+      setTakingOver(false);
+    }
+  };
+
+  const keepMine = () => {
+    if (!conflict) return;
+    baseRef.current = conflict.updatedAt; // overwrite exactly the copy the user saw the warning for
+    setConflict(null);
+    void autosave.flush();
+  };
+  const loadTheirs = () => {
+    if (!conflict) return;
+    loadDocument(conflict);
+    setConflict(null);
+  };
+
   // ---- environment ----------------------------------------------------------------------
   useEffect(() => {
     const relayout = () => {
@@ -551,6 +695,20 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
     dragRef.current = null;
   };
 
+  const banner: Notice | null =
+    role === 'reader'
+      ? { text: READER_TEXT, sticky: true, actions: [{ label: takingOver ? '넘겨받는 중…' : '이 탭에서 쓰기', onClick: () => void takeOver(), disabled: takingOver }] }
+      : conflict
+        ? {
+            text: '다른 탭에서 이 글이 바뀌어 저장을 멈췄어요. 어느 쪽을 남길까요?',
+            sticky: true,
+            actions: [
+              { label: '이 탭 글 저장', onClick: keepMine },
+              { label: '다른 탭 글 불러오기', onClick: loadTheirs },
+            ],
+          }
+        : notice;
+
   const updatePrefs = (patch: Partial<WriterPrefs>) => {
     const next = { ...prefs, ...patch };
     setPrefs(next);
@@ -586,6 +744,7 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
             ref={taRef}
             className="type-input"
             defaultValue={initialText}
+            readOnly={role === 'reader'}
             aria-label="본문"
             placeholder="여기에 첫 문장을 타이핑해 보세요."
             spellCheck={false}
@@ -596,9 +755,10 @@ function WriterSurface({ note: initialNote, text: initialText, recovered, prefs:
       </div>
       <Machine refs={machine} />
       <StatusBar
-        saveState={saveState}
-        onRetry={() => void autosave.flush()}
-        notice={notice}
+        saveState={conflict ? 'error' : saveState}
+        readOnly={role === 'reader'}
+        onRetry={conflict ? undefined : () => void autosave.flush()}
+        notice={banner}
         onDismissNotice={() => setNotice(null)}
         sound={prefs.sound}
         onToggleSound={() => updatePrefs({ sound: !prefs.sound })}
