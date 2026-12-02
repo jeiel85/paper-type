@@ -612,12 +612,15 @@ function WriterSurface({
   }, [autosave, commitFromTextarea, coordinator, role]);
 
   const [takingOver, setTakingOver] = useState(false);
+  /** Why the last take-over failed; shown in the reader banner, which keeps the retry button. */
+  const [takeOverError, setTakeOverError] = useState<string | null>(null);
   const takeOver = async () => {
     setTakingOver(true);
+    setTakeOverError(null);
     try {
       const ok = await coordinator.takeOver();
       if (!ok) {
-        setNotice({ text: '다른 탭의 글이 아직 저장되지 않아 넘겨받지 못했어요. 잠시 뒤 다시 시도해 주세요.' });
+        setTakeOverError('다른 탭의 글이 아직 저장되지 않았거나 응답이 없어 넘겨받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
         return;
       }
       // Open like a writer that boots: a previous writer that closed with unsaved text
@@ -731,7 +734,11 @@ function WriterSurface({
 
   const banner: Notice | null =
     role === 'reader'
-      ? { text: READER_TEXT, sticky: true, actions: [{ label: takingOver ? '넘겨받는 중…' : '이 탭에서 쓰기', onClick: () => void takeOver(), disabled: takingOver }] }
+      ? {
+          text: takeOverError ?? READER_TEXT,
+          sticky: true,
+          actions: [{ label: takingOver ? '넘겨받는 중…' : takeOverError ? '다시 시도' : '이 탭에서 쓰기', onClick: () => void takeOver(), disabled: takingOver }],
+        }
       : conflict
         ? {
             text: '다른 탭에서 이 글이 바뀌어 저장을 멈췄어요. 어느 쪽을 남길까요?',
