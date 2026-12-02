@@ -80,6 +80,13 @@ export class Autosave {
     }
   }
 
+  /** The editor now shows text that is already stored (another tab's copy): nothing is unsaved. */
+  reset() {
+    this.clearTimers();
+    this.savedVersion = this.version;
+    this.setState('clean');
+  }
+
   dispose() {
     this.clearTimers();
   }

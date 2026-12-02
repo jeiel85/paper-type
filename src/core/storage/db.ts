@@ -32,8 +32,30 @@ export async function loadLatestNote(): Promise<Note | undefined> {
     .first();
 }
 
-export async function saveNote(note: Note): Promise<void> {
-  await getDb().notes.put(note);
+/** Another tab (or an older copy of the app) saved this note after we last read or saved it. */
+export class SaveConflictError extends Error {
+  constructor(readonly current: Note) {
+    super('PaperType: the note was changed elsewhere');
+    this.name = 'SaveConflictError';
+  }
+}
+
+/**
+ * Saves only if the stored copy is still the one this tab started from (`base`: its
+ * `updatedAt`, or null for a note never saved). Otherwise throws SaveConflictError
+ * instead of overwriting text written elsewhere (issue #1).
+ */
+export async function saveNote(note: Note, base: string | null): Promise<void> {
+  const d = getDb();
+  await d.transaction('rw', d.notes, async () => {
+    const current = await d.notes.get(note.id);
+    if (current && current.updatedAt !== base) throw new SaveConflictError(current);
+    await d.notes.put(note);
+  });
+}
+
+export async function loadNote(id: string): Promise<Note | undefined> {
+  return getDb().notes.get(id);
 }
 
 export async function loadPrefs(): Promise<WriterPrefs> {

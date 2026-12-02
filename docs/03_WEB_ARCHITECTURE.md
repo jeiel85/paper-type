@@ -88,6 +88,7 @@ settings
 - `visibilitychange(hidden)` 즉시 flush
 - `pagehide` 즉시 flush 시도
 - 실패 시 recovery snapshot
+- 쓰는 탭은 하나만(Web Locks). 다른 탭은 읽기 전용으로 저장을 따라가고, 넘겨받기 전에 쓰는 탭이 저장을 끝낸다. 저장은 마지막으로 읽은 `updatedAt`이 그대로일 때만 한다(ADR-009)
 
 ### 저장 상태 머신
 ```text
