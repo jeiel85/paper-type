@@ -530,6 +530,7 @@ function WriterSurface({
 
   // ---- persistence lifecycle (docs/03 §6, R4) -----------------------------------------
   useEffect(() => {
+    autosave.resume(); // StrictMode re-mount after the cleanup below
     if (recovered) autosave.markDirty();
     const onHide = () => {
       if (composingRef.current) commitFromTextarea('insert'); // reconcile with the native value first

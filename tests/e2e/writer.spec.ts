@@ -485,12 +485,13 @@ test.describe('Failure handling (issue #2)', () => {
     });
     await page.keyboard.type('d');
     await expect(page.locator('.save-label')).toHaveText('저장 중…', { timeout: 2000 });
+    await page.keyboard.type('e'); // committed while that save is in flight: would schedule a follow-up save
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.imeSetComposition', { text: 'CRASH', selectionStart: 5, selectionEnd: 5 });
     await expect(page.getByRole('alert')).toContainText('다시 열면 이어서 쓸 수 있어요');
     await page.waitForTimeout(2500); // the held save finishes after the crash
     await page.reload();
-    await expect(input(page)).toHaveValue('abcdCRASH');
+    await expect(input(page)).toHaveValue('abcdeCRASH');
   });
 });
 
