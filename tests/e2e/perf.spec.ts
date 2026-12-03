@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
  */
 test.skip(!process.env.PERF, 'set PERF=1 to run performance measurements');
 
-for (const size of [3000, 10000]) {
+for (const size of [3000, 10000, 100000]) {
   test(`typing into a ${size}-character document`, async ({ page }) => {
     test.setTimeout(180_000);
     await page.setViewportSize({ width: 1280, height: 800 });
