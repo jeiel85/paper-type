@@ -79,7 +79,8 @@ test.describe('Writer P0', () => {
     await expect(input(page)).toHaveValue('replace ME please');
   });
 
-  test('Korean IME composition commits once and undoes in one step', async ({ page }) => {
+  test('Korean IME composition commits once and undoes in one step', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'IME composition is simulated through the Chrome DevTools Protocol');
     await ready(page);
     const cdp = await page.context().newCDPSession(page);
     const compose = async (steps: string[], final: string) => {
@@ -117,7 +118,8 @@ test.describe('Writer P0', () => {
     await expect(input(page)).toHaveValue('닭');
   });
 
-  test('shows the composition underlined while composing and never saves it', async ({ page }) => {
+  test('shows the composition underlined while composing and never saves it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'IME composition is simulated through the Chrome DevTools Protocol');
     await ready(page);
     await page.keyboard.type('ab ');
     await waitSaved(page);
@@ -461,7 +463,8 @@ test.describe('Failure handling (issue #2)', () => {
     await expect(page.getByRole('button', { name: '소리 켜기' })).toBeVisible();
   });
 
-  test('a save still running when the writer crashes does not wipe the crash snapshot', async ({ page }) => {
+  test('a save still running when the writer crashes does not wipe the crash snapshot', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'IME composition is simulated through the Chrome DevTools Protocol');
     await ready(page);
     await page.keyboard.type('abc');
     await waitSaved(page);

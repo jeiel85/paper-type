@@ -10,7 +10,13 @@ export default defineConfig({
     baseURL: 'http://localhost:4173/',
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Firefox commits IME input in a different order (input after compositionend) and Safari has its own
+  // selection quirks, so the editor runs in all three engines (issue #2). CDP-only tests skip elsewhere.
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
   webServer: {
     command: 'npm run build && npm run preview -- --port 4173 --strictPort',
     url: 'http://localhost:4173/',
