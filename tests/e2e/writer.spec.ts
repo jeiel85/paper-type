@@ -145,15 +145,19 @@ test.describe('Writer P0', () => {
   test('moves the paper, not the caret, once the caret passes the strike point', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await ready(page);
+    // Read the rendered position after a frame and poll until the carriage transition
+    // settles: WebKit only advances transitions on rendering updates, so a fixed sleep
+    // can still read the start value there.
     const paperX = () =>
-      page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.paper')!).transform).m41);
+      page.evaluate(async () => {
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        return new DOMMatrix(getComputedStyle(document.querySelector('.paper')!).transform).m41;
+      });
     const startX = await paperX();
     await page.keyboard.type('The quick brown fox jumps over the lazy dog');
-    await page.waitForTimeout(200);
-    expect(await paperX()).toBeLessThan(startX);
+    await expect.poll(paperX).toBeLessThan(startX);
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
-    expect(await paperX()).toBe(startX);
+    await expect.poll(paperX).toBe(startX);
   });
 
   test('reduced motion keeps the paper still horizontally', async ({ page }) => {
