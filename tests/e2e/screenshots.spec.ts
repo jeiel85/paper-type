@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 
 /** Regenerates README screenshots: `SHOTS=1 npx playwright test screenshots`. */
 test.skip(!process.env.SHOTS, 'set SHOTS=1 to regenerate docs/screenshots');
+// The README images share one path per shot; other engines would overwrite them with mixed results.
+test.skip(({ browserName }) => browserName !== 'chromium', 'README screenshots are generated in Chromium only');
 
 const SAMPLE = [
   '오늘은 종이 위에 천천히 문장을 적어 본다.',
