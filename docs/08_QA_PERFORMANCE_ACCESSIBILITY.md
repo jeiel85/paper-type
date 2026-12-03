@@ -79,16 +79,21 @@ Chromium에서는 CDP `Input.imeSetComposition`/`Input.insertText`로 compositio
 ### 기준
 - 입력 메인 스레드 long task >50ms 반복 발생 금지
 - 60Hz에서 목표 평균 55fps 이상
-- 3000자/10000자 문서 각각 stress test
+- 3000자/10000자/100000자 문서 각각 stress test
 
 ### 측정 방법 (P0)
-`PERF=1 npx playwright test perf` — 3천/1만 자 문서에서 200타(Enter·Backspace 섞음)를 초당 약 12타로 입력하며 rAF 간격(fps), long task, `beforeinput` → 두 번째 rAF까지의 시간을 잰다. 마지막 값은 측정 방식상 한 프레임을 더 포함하므로 실제 "입력→화면 반영"보다 약 16ms 크다. headless Chromium 기준이라 실기기 수치를 대신하지 않는다.
+`PERF=1 npx playwright test perf` — 3천/1만/10만 자 문서에서 200타(Enter·Backspace 섞음)를 초당 약 12타로 입력하며 rAF 간격(fps), long task, `beforeinput` → 두 번째 rAF까지의 시간을 잰다. 마지막 값은 측정 방식상 한 프레임을 더 포함하므로 실제 "입력→화면 반영"보다 약 16ms 크다. headless Chromium 기준이라 실기기 수치를 대신하지 않는다.
 
 처음 10타는 워밍업으로 따로 재고(일회성 비용), 그 뒤 200타를 정상 상태로 잰다.
 
 2026-10-07 측정(Windows, headless Chromium):
 - 타자기 장치 도입 전: 3천 자 58.6~59.9fps, 1만 자 57.7~59.6fps, long task 0. 첫 키 입력에서 오디오 장치를 여는 179ms long task → 오디오를 유휴 시간에 미리 준비해 제거.
 - 타자기 장치(타이프바·리본·stamp) 도입 후 처음에는 3천 자 52.8~60fps로 흔들리고 첫 타건에 64~97ms long task가 생겼다. stamp를 280→160ms로 줄이고, 타이프바 그림자를 없애고, 부채꼴 기준점 측정을 resize 때로 옮기고, 타건 애니메이션을 유휴 시간에 예열한 뒤: 3천 자 58.2~59.9fps, 1만 자 59.4~60.0fps, 워밍업 long task 0, 정상 상태 long task 0~1(58ms, 반복 없음), p95 31~32ms(한 프레임 포함).
+
+2026-12-03 측정(Linux ARM 2코어 서버, headless Chromium, 10만 자 확인 — #2):
+- 3천 자 57.3~58.4fps, 1만 자 57.3~58.7fps, 10만 자 58.0~58.3fps. 세 크기 모두 long task 0, p95 34~49ms(한 프레임 포함). 문서 길이에 따른 차이가 측정 오차 안에 있다.
+- 10만 자를 한 문단(줄바꿈 없음)으로 넣고 그 문단 끝에 이어 입력해도 57.8fps, long task 0, p95 46ms. 문단별 memo 덕에 키 입력마다 다시 그리는 것은 편집 중인 문단뿐이고, `splitParagraphs`의 전체 분할(O(n))은 10만 자에서 측정에 드러나지 않았다.
+- 같은 날 첫 실행은 1만·10만 자 모두 50fps 안팎이었고 10만 자에서 161ms long task가 한 번 있었다. 이어진 세 번의 실행에서는 다시 나오지 않아 서버의 다른 작업 영향으로 본다. 저사양 휴대폰 실측은 아니다.
 
 3000자를 제품 제한으로 반드시 둘 필요는 없다. PaperType은 내부 성능이 허용하는 범위에서 더 긴 글도 지원할 수 있도록 설계하되, 성능 테스트로 실제 제한을 결정한다.
 
